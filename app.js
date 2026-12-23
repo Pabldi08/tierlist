@@ -1,0 +1,238 @@
+'use strict';
+{
+const TIERS = [['S',9,10],['A',8,8.9],['B',7,7.9],['C',5,6.9],['D',0,4.9]];
+const STATUS = { game: { done:'Pasado', playing:'Jugando', pending:'Pendiente', dropped:'Abandonado' }, anime: { done:'Visto', playing:'Viendo', pending:'Pendiente', dropped:'Abandonado' } };
+const PARTS = { game: ['Historia','Jugabilidad','Arte','Música'], anime: ['Historia','Personajes','Animación','Música'] };
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const nf = n => n == null ? '–' : n === 10 ? '10' : n.toFixed(1).replace('.', ',');
+const tierOf = n => n == null ? '' : TIERS.find(t => n >= t[1])[0];
+const plain = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const mem = { get(k, d) { try { return localStorage.getItem(k) || d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+/* ---- datos ---- */
+const api = window.api;
+let items = [], type = mem.get('type', 'game'), view = mem.get('view', 'tier'), filter = 'all', sort = 'score', query = '';
+const put = it => { const i = items.findIndex(x => x.id === it.id); i < 0 ? items.push(it) : items[i] = it; };
+const byScore = (a, b) => (b.score ?? -1) - (a.score ?? -1) || a.title.localeCompare(b.title, 'es');
+
+/* ---- piezas ---- */
+const INKS = [['#25222d','#d92f45'],['#f3f1f6','#2c62c9'],['#54458f','#f3b61f'],['#f3b61f','#d92f45'],['#0f5f5a','#f3f1f6'],['#f0a3b1','#54458f'],['#2c62c9','#f3b61f'],['#d92f45','#f3f1f6'],['#a9d6c4','#25222d']];
+const lum = h => [1,3,5].reduce((s, i, k) => s + parseInt(h.slice(i, i + 2), 16) * [.3,.59,.11][k], 0);
+function art(it) {
+  let h = 7; for (const c of it.title) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const [b, f] = INKS[h % INKS.length], src = it.cover_url;
+  return `<span class="art" data-b="${b}" data-f="${f}"><i class="m${(h >>> 5) % 4}"></i><b lang="en" data-t="${lum(b) > 140 ? '#25222d' : '#fff'}">${esc(it.title)}</b>${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async" draggable="false">` : ''}</span>`;
+}
+// Los colores se aplican por script para no necesitar estilos en línea (CSP)
+function paint(root) {
+  root.querySelectorAll('.art').forEach(a => { a.style.setProperty('--b', a.dataset.b); a.style.setProperty('--f', a.dataset.f); const t = a.querySelector('b'), w = Math.max(...t.textContent.split(/[\s-]+/).map(x => x.length)); t.style.color = t.dataset.t; t.style.fontSize = Math.min(15, Math.max(9, 112 / w)) + 'cqw'; });
+}
+document.addEventListener('error', e => { if (e.target.matches?.('.art img')) e.target.remove(); }, true);
+const cover = it => `<button class="item" data-id="${it.id}" aria-label="${esc(it.title)}, ${it.score == null ? 'sin nota' : nf(it.score)}">${art(it)}${it.score == null ? '' : `<span class="score">${nf(it.score)}</span>`}</button>`;
+const detail = it => [it.year, it.type === 'game' ? it.platform : it.info?.studio].filter(Boolean).map(esc).join(', ');
+
+/* ---- vistas ---- */
+// Safari borra lo guardado por las webs que no se usan en 7 días, salvo si están en la pantalla de inicio
+const APPLE = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IOS = APPLE && !navigator.standalone ? '<p class="ios"><strong>En iPhone y iPad:</strong> antes de empezar, pulsa Compartir y «Añadir a pantalla de inicio», y usa la app desde ese icono. Si no, Safari puede borrar tu lista tras unos días sin usarla.</p>' : '';
+function render() {
+  document.querySelectorAll('[data-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.type === type));
+  document.querySelectorAll('[data-view]').forEach(b => b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  const mine = items.filter(i => i.type === type), main = $('#main');
+  if (!mine.length) main.innerHTML = `<section class="empty"><h2>${type === 'game' ? '¿Cuál fue el último juego que te pasaste?' : '¿Cuál fue el último anime que terminaste?'}</h2><p>Búscalo, ponle nota y aparecerá en su tier.</p><button class="big" data-add>Añadir ${type === 'game' ? 'juego' : 'anime'}</button><p><button class="text" data-load>Ya tengo una lista guardada</button></p>${IOS}</section>`;
+  else if (view === 'tier') renderTier(mine, main); else renderList(mine, main);
+  paint(main);
+}
+function renderTier(mine, main) {
+  const scored = mine.filter(i => i.score != null).sort(byScore), tray = mine.filter(i => i.score == null && i.status === 'done');
+  const avg = scored.length ? scored.reduce((s, i) => s + i.score, 0) / scored.length : null;
+  main.innerHTML = `<p class="sum">${scored.length} con nota${avg == null ? '' : `, media de ${nf(Math.round(avg * 10) / 10)}`}</p>`
+    + `<section class="band tray" data-tier="" ${tray.length ? '' : 'hidden'}><h2>Sin nota: arrástralos a su tier</h2><div class="covers">${tray.map(cover).join('')}</div></section>`
+    + TIERS.map(([t, lo, hi]) => { const l = scored.filter(i => tierOf(i.score) === t);
+      return `<section class="band ${t}" data-tier="${t}" aria-label="Tier ${t}"><div class="side"><span class="letter">${t}</span><small>${lo ? `${lo} a ${t === 'S' ? 10 : nf(hi)}` : 'Menos de 5'}</small></div><div class="covers">${l.map(cover).join('') || '<p class="none">Nada por aquí todavía</p>'}</div></section>`; }).join('');
+}
+function renderList(mine, main) {
+  const st = STATUS[type], n = k => mine.filter(i => i.status === k).length;
+  main.innerHTML = `<div class="tools"><div class="chips" role="group" aria-label="Estado"><button data-filter="all">Todos ${mine.length}</button>${Object.entries(st).map(([k, v]) => `<button data-filter="${k}">${v} ${n(k)}</button>`).join('')}</div>
+    <div class="two"><input id="lq" type="search" placeholder="Filtrar por título" aria-label="Filtrar por título" value="${esc(query)}"><select id="sort" aria-label="Ordenar"><option value="score">Por nota</option><option value="new">Recientes</option><option value="az">A-Z</option></select></div></div><ul class="rows"></ul>`
+    + `<section class="end"><h2>Tu copia</h2><p>Tu lista se guarda sola en este navegador. Descárgala para tener una copia o llevarla a otro dispositivo.</p><button class="text" data-save>Descargar mi lista</button><button class="text" data-load>Cargar una lista</button>${IOS}</section>`;
+  $('#sort').value = sort; rows();
+}
+function rows() {
+  document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', b.dataset.filter === filter));
+  const l = items.filter(i => i.type === type && (filter === 'all' || i.status === filter) && plain(i.title).includes(plain(query)))
+    .sort(sort === 'az' ? (a, b) => a.title.localeCompare(b.title, 'es') : sort === 'new' ? (a, b) => b.created.localeCompare(a.created) : byScore);
+  const ul = $('.rows');
+  ul.innerHTML = l.map(i => `<li><button class="row" data-open="${i.id}">${art(i)}<span><strong>${esc(i.title)}</strong><span class="d">${detail(i)}</span><span class="d">${STATUS[type][i.status]}</span></span><span class="pill ${tierOf(i.score)}">${nf(i.score)}</span></button></li>`).join('') || '<li class="msg">No hay nada con ese filtro.</li>';
+  paint(ul);
+}
+
+/* ---- avisos ---- */
+let tt;
+function toast(msg, undo) {
+  const t = $('#toast'); t.textContent = ''; const s = document.createElement('span'); s.textContent = msg; t.append(s);
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Deshacer'; b.onclick = () => { t.classList.remove('on'); undo(); }; t.append(b); }
+  // Un <dialog> modal tapa todo lo demás: el aviso va dentro del que esté abierto
+  (document.querySelector('dialog[open]') || document.body).append(t);
+  t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), undo ? 6000 : 3500);
+}
+async function change(id, d, msg) {
+  const old = items.find(i => i.id === id), prev = Object.fromEntries(Object.keys(d).map(k => [k, old[k]]));
+  put({ ...old, ...d }); render();
+  try { put(await api.set(id, d)); if (msg) toast(msg, () => change(id, prev)); } catch (e) { put(old); render(); toast(e.message); }
+}
+
+/* ---- buscador ---- */
+let found = [], timer, turn = 0;
+const lock = () => document.body.classList.toggle('lock', !!document.querySelector('dialog[open]'));
+function openFinder() {
+  $('#q').value = ''; $('#q').placeholder = type === 'game' ? 'Busca un juego' : 'Busca un anime'; $('#q').setAttribute('aria-label', $('#q').placeholder);
+  found = []; $('#results').innerHTML = `<p class="msg">Escribe al menos dos letras.</p>`;
+  if (!$('#finder').open) $('#finder').showModal(); $('#q').focus(); lock();
+}
+async function find() {
+  const q = $('#q').value.trim(), me = ++turn, box = $('#results');
+  if (q.length < 2) { found = []; box.innerHTML = ''; return; }
+  const manual = `<button class="text" data-manual>Añadir «${esc(q)}» a mano</button>`;
+  try {
+    const r = await api.find(type, q); if (me !== turn) return; found = r;
+    box.innerHTML = (r.length ? '' : `<p class="msg">No aparece nada con ese nombre.</p>`) + r.map((x, i) => { const own = items.find(y => y.source_id && y.type === x.type && y.source === x.source && y.source_id === x.source_id);
+      return `<button class="row" ${own ? `data-open="${own.id}"` : `data-pick="${i}"`}>${art(x)}<span><strong>${esc(x.title)}</strong><span class="d">${[x.year, x.info.studio].filter(Boolean).map(esc).join(', ')}</span><span class="d">${esc(x.info.genres.slice(0, 3).join(', '))}</span></span>${own ? `<span class="pill ${tierOf(own.score)}">${nf(own.score)}</span>` : '<span></span>'}</button>`; }).join('') + manual;
+  } catch (e) { if (me !== turn) return; box.innerHTML = `<p class="msg">${esc(e.message)}</p>${manual}`; }
+  paint(box);
+}
+$('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(find, 350); });
+$('#finder form').addEventListener('submit', e => { if (e.submitter?.value !== 'x' || document.activeElement === $('#q')) { e.preventDefault(); clearTimeout(timer); find(); $('#q').blur(); } });
+$('#finder .text').addEventListener('click', e => { e.preventDefault(); $('#finder').close(); });
+
+/* ---- ficha ---- */
+let draft;
+function openEditor(it) {
+  draft = structuredClone(it); draft.parts ||= {}; draft.info ||= {};
+  const g = draft.type === 'game', st = STATUS[draft.type], plats = draft.info.platforms || [];
+  $('#form').innerHTML = `<div class="head">${art(draft)}<div><h2>${esc(draft.title)}</h2><p>${esc([draft.year, draft.info.studio, draft.info.episodes && draft.info.episodes + ' episodios'].filter(Boolean).join(', '))}</p><p>${esc((draft.info.genres || []).slice(0, 3).join(', '))}</p></div></div>
+  <div class="edit">
+    <div class="note"><label class="lab" for="score">Nota global</label><output for="score"></output><div class="step"><button type="button" data-step="-0.1" aria-label="Bajar una décima">−</button><button type="button" data-step="0.1" aria-label="Subir una décima">+</button><button type="button" data-clear>Quitar</button></div><input id="score" type="range" min="0" max="10" step="0.1"></div>
+    <details><summary>Puntuar por apartados</summary>${PARTS[draft.type].map((p, i) => `<div class="part"><label for="p${i}">${p}</label><input id="p${i}" data-part="${p}" type="range" min="0" max="10" step="0.5" value="${draft.parts[p] ?? 5}"><output>${nf(draft.parts[p])}</output></div>`).join('')}<button type="button" class="text" data-avg></button></details>
+    <div><span class="lab">Estado</span><div class="chips" role="group" aria-label="Estado">${Object.entries(st).map(([k, v]) => `<button type="button" data-status="${k}">${v}</button>`).join('')}</div></div>
+    <div class="grid2"><div><label for="fin">Terminado el</label><input id="fin" type="date" value="${esc(draft.finished)}"></div>${g ? `<div><label for="hrs">Horas</label><input id="hrs" inputmode="decimal" placeholder="Ej. 40" value="${draft.hours == null ? '' : String(draft.hours).replace('.', ',')}"></div>` : ''}</div>
+    ${g ? `<div><label for="plat">Dónde lo jugaste</label>${plats.length ? `<select id="plat"><option value="">Sin indicar</option>${[...new Set([...plats, ...(draft.platform ? [draft.platform] : [])])].map(p => `<option ${p === draft.platform ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : `<input id="plat" value="${esc(draft.platform)}" placeholder="Ej. PC">`}</div>` : ''}
+    <div><label for="txt">Comentario</label><textarea id="txt" rows="3">${esc(draft.notes)}</textarea></div>
+  </div>
+  <div class="acts">${draft.id ? '<button type="button" class="text" data-del>Eliminar</button>' : ''}<button type="button" class="text" data-cancel>Cancelar</button><button class="big">${draft.id ? 'Guardar' : 'Añadir'}</button></div>`;
+  paint($('#form')); sync(); if (!$('#editor').open) $('#editor').showModal(); lock();
+}
+function sync() {
+  const f = $('#form'), t = tierOf(draft.score);
+  f.querySelector('.head').className = 'head ' + t;
+  f.querySelector('.note output').textContent = nf(draft.score); $('#score').value = draft.score ?? 5;
+  f.querySelector('[data-clear]').hidden = draft.score == null;
+  f.querySelectorAll('[data-status]').forEach(b => b.setAttribute('aria-pressed', b.dataset.status === draft.status));
+  const v = Object.values(draft.parts), a = f.querySelector('[data-avg]'); a.hidden = !v.length;
+  if (v.length) { a.dataset.avg = Math.round(v.reduce((x, y) => x + y, 0) / v.length * 10) / 10; a.textContent = `Usar la media (${nf(+a.dataset.avg)}) como nota global`; }
+}
+$('#form').addEventListener('input', e => {
+  if (e.target.id === 'score') { draft.score = +e.target.value; sync(); }
+  if (e.target.dataset.part) { draft.parts[e.target.dataset.part] = +e.target.value; e.target.nextElementSibling.textContent = nf(+e.target.value); sync(); }
+});
+$('#form').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.step) { draft.score = Math.min(10, Math.max(0, Math.round(((draft.score ?? 5) + +d.step) * 10) / 10)); sync(); }
+  if ('clear' in d) { draft.score = null; sync(); }
+  if (d.avg) { draft.score = +d.avg; sync(); }
+  if (d.status) { draft.status = d.status; sync(); }
+  if ('cancel' in d) $('#editor').close();
+  if ('del' in d) {
+    const old = items.find(i => i.id === draft.id);
+    try { await api.del(old.id); } catch (x) { return toast(x.message); }
+    items = items.filter(i => i !== old); $('#editor').close(); render();
+    toast('Eliminado: ' + old.title, async () => { try { put(await api.add(old)); render(); } catch (x) { toast(x.message); } });
+  }
+});
+$('#form').addEventListener('submit', async e => {
+  e.preventDefault(); const big = $('#form .big'), h = $('#hrs')?.value.trim().replace(',', '.');
+  if (h && !(+h >= 0)) return toast('Las horas tienen que ser un número');
+  Object.assign(draft, { finished: $('#fin').value || null, notes: $('#txt').value.trim() || null, ...(draft.type === 'game' && { hours: h ? +h : null, platform: $('#plat').value || null }) });
+  const isNew = !draft.id; big.disabled = true;
+  try {
+    put(isNew ? await api.add(draft) : await api.set(draft.id, draft)); $('#editor').close(); render();
+    // Al añadir se vuelve al buscador, para meter varios seguidos
+    if (isNew) openFinder(); toast(isNew ? 'Añadido: ' + draft.title : 'Guardado');
+  } catch (x) { toast(x.message); } finally { big.disabled = false; }
+});
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => { if (d.contains($('#toast'))) (document.querySelector('dialog[open]') || document.body).append($('#toast')); lock(); }));
+
+/* ---- arrastrar: con ratón al mover, con el dedo al mantener pulsado ---- */
+let drag = null, skip = false;
+const main = $('#main');
+function lift(d) {
+  const r = d.el.getBoundingClientRect(); d.on = true; d.dx = d.x - r.left; d.dy = d.y - r.top;
+  d.ghost = d.el.cloneNode(true); d.ghost.className = 'item ghost'; d.ghost.style.width = r.width + 'px'; document.body.append(d.ghost);
+  d.el.classList.add('lift'); document.body.classList.add('dragging'); navigator.vibrate?.(12); move(d); loop();
+}
+function move(d) {
+  d.ghost.style.transform = `translate(${d.x - d.dx}px,${d.y - d.dy}px) scale(1.12) rotate(-3deg)`;
+  const b = document.elementFromPoint(d.x, d.y)?.closest('.band'); if (b === d.over) return;
+  d.over?.classList.remove('over'); b?.classList.add('over'); d.over = b;
+}
+function loop() {
+  if (!drag?.on) return; const top = 130, bot = innerHeight - 130;
+  const v = drag.y < top ? (drag.y - top) / 8 : drag.y > bot ? (drag.y - bot) / 8 : 0; if (v) { scrollBy(0, v); move(drag); }
+  requestAnimationFrame(loop);
+}
+function drop(ok) {
+  const d = drag; drag = null; if (!d) return; clearTimeout(d.hold); if (!d.on) return;
+  d.ghost.remove(); d.el.classList.remove('lift'); d.over?.classList.remove('over'); document.body.classList.remove('dragging');
+  skip = true; setTimeout(() => skip = false, 60);
+  if (!ok || !d.over) return;
+  const it = items.find(i => i.id === d.el.dataset.id), t = d.over.dataset.tier; if (tierOf(it.score) === t) return;
+  if (!t) return change(it.id, { score: null }, `${it.title}, sin nota`);
+  const [, lo, hi] = TIERS.find(x => x[0] === t), score = it.score == null ? (t === 'D' ? 4 : t === 'C' ? 6 : lo + .5) : Math.min(hi, Math.max(lo, it.score));
+  change(it.id, { score }, `${it.title}: ${nf(score)}`);
+}
+main.addEventListener('pointerdown', e => {
+  const el = e.target.closest('.item'); if (!el || e.button || drag) return;
+  const d = drag = { el, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, id: e.pointerId, touch: e.pointerType !== 'mouse' };
+  if (d.touch) d.hold = setTimeout(() => drag === d && lift(d), 260);
+});
+addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.on) return move(drag);
+  if (Math.hypot(drag.x - drag.sx, drag.y - drag.sy) > 7) drag.touch ? (clearTimeout(drag.hold), drag = null) : lift(drag);
+});
+addEventListener('pointerup', e => drag?.id === e.pointerId && drop(true));
+addEventListener('pointercancel', e => drag?.id === e.pointerId && drop(false));
+addEventListener('keydown', e => e.key === 'Escape' && drop(false));
+document.addEventListener('touchmove', e => { if (drag?.on) e.preventDefault(); }, { passive: false });
+main.addEventListener('contextmenu', e => { if (e.target.closest('.item')) e.preventDefault(); });
+main.addEventListener('dragstart', e => e.preventDefault());
+
+/* ---- navegación ---- */
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || skip) return; const d = b.dataset;
+  if (d.type) { type = d.type; filter = 'all'; query = ''; mem.set('type', type); render(); scrollTo(0, 0); }
+  if (d.view) { view = d.view; mem.set('view', view); render(); scrollTo(0, 0); }
+  if (b.id === 'add' || 'add' in d) openFinder();
+  if (d.filter) { filter = d.filter; rows(); }
+  if (b.classList.contains('item')) openEditor(items.find(i => i.id === d.id));
+  if (d.open) openEditor(items.find(i => i.id === d.open));
+  if (d.pick) openEditor({ ...found[d.pick], status: 'done', score: null });
+  if ('save' in d) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(items, null, 1)], { type: 'application/json' }));
+    a.download = `creditos-${new Date().toLocaleDateString('sv')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+  if ('load' in d) $('#file').click();
+  if ('manual' in d) openEditor({ type, title: $('#q').value.trim(), status: 'done', score: null, info: { genres: [], platforms: [] } });
+});
+main.addEventListener('input', e => { if (e.target.id === 'lq') { query = e.target.value; rows(); } if (e.target.id === 'sort') { sort = e.target.value; rows(); } });
+$('#file').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { const n = await api.load(await f.text()); await load(); toast(`Lista cargada: ${n.added} nuevos, ${n.updated} actualizados${n.bad ? `, ${n.bad} no válidos` : ''}`); } catch (x) { toast(x.message); }
+});
+async function load() { try { items = await api.all(); render(); } catch (e) { if (items.length) return toast(e.message); main.innerHTML = '<section class="empty"><h2>No se puede cargar tu lista</h2><p></p><button class="big">Reintentar</button></section>'; main.querySelector('p').textContent = e.message; main.querySelector('.big').onclick = load; } }
+// Cambios hechos en otra pestaña
+addEventListener('storage', e => { if (e.key === api.KEY && !document.querySelector('dialog[open]') && !drag) load(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.querySelector('dialog[open]') && !drag && document.activeElement?.id !== 'lq') load(); });
+load();
+}

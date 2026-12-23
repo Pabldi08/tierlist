@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Créditos: tu tier list de juegos y anime</title>
+<meta name="description" content="Puntúa los juegos y animes que has terminado y monta tu tier list. Gratis y sin registro.">
+<meta property="og:title" content="Créditos: tu tier list de juegos y anime"><meta property="og:description" content="Puntúa lo que has jugado y visto. Gratis y sin registro.">
+<meta property="og:url" content="https://pabldi08.github.io/tierlist/"><meta property="og:image" content="https://pabldi08.github.io/tierlist/icon-512.png">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://cdn.cloudflare.steamstatic.com https://s4.anilist.co; connect-src 'self' https://graphql.anilist.co; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Créditos">
+<meta name="theme-color" content="#d5d2dc" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#24222b" media="(prefers-color-scheme:dark)">
+<link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png">
+<link rel="preload" href="dela.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<header class="top">
+  <h1>Créditos</h1>
+  <div class="switch" role="group" aria-label="Qué lista ver"><button id="t-game" data-type="game">Juegos</button><button id="t-anime" data-type="anime">Anime</button></div>
+</header>
+<nav class="nav" aria-label="Secciones">
+  <button id="v-tier" data-view="tier">Tier list</button>
+  <button id="add" class="plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Añadir</span></button>
+  <button id="v-list" data-view="list">Colección</button>
+</nav>
+<main id="main"></main>
+<footer class="foot">Hecho por <a href="https://github.com/Pabldi08" target="_blank" rel="noopener">Pabldi08</a>. Datos de <a href="https://www.wikidata.org" target="_blank" rel="noopener">Wikidata</a> y <a href="https://anilist.co" target="_blank" rel="noopener">AniList</a>. Carátulas de Steam y AniList.</footer>
+<input id="file" type="file" accept=".json,application/json" hidden>
+
+<dialog id="finder" aria-label="Añadir">
+  <form method="dialog" class="bar"><input id="q" type="search" autocomplete="off" autocorrect="off" enterkeyhint="search"><button class="text" value="x">Cerrar</button></form>
+  <div id="results" class="scroller" aria-live="polite"></div>
+</dialog>
+<dialog id="editor" aria-label="Ficha"><form id="form" novalidate></form></dialog>
+<div id="toast" role="status"></div>
+<script src="datos.js"></script>
+<script src="app.js"></script>
+</body></html>
