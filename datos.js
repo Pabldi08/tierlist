@@ -2,7 +2,7 @@
 // Guarda la lista en este navegador y busca juegos (catálogo propio) y anime (AniList). No hay servidor.
 window.api = (() => {
   const KEY = 'creditos:lista:v1', BAD = KEY + ':ilegible';
-  const HOSTS = ['cdn.cloudflare.steamstatic.com', 's4.anilist.co'];
+  const HOSTS = ['shared.fastly.steamstatic.com', 'cdn.cloudflare.steamstatic.com', 'upload.wikimedia.org', 'thumb.wikimedia.org', 's4.anilist.co'];
   const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
   /* ---- validación: también protege de archivos cargados con datos raros ---- */
@@ -57,7 +57,7 @@ window.api = (() => {
   const words = s => String(s).normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(w => String(ROMAN[w] ?? w));
   let catalog;
   const load = () => catalog ||= (async () => {
-    const r = await fetch('juegos.json'); if (!r.ok) throw 0;
+    const r = await fetch('juegos.json?v=2'); if (!r.ok) throw 0;
     const d = await r.json();
     for (const j of d.juegos) {
       const w = words(j[1]), es = j[6] ? words(j[6]) : [];
@@ -65,6 +65,9 @@ window.api = (() => {
     }
     return d;
   })().catch(() => { catalog = null; throw new Error('No se ha podido cargar el catálogo de juegos. Revisa tu conexión.'); });
+  // 's/…' Steam, 'w/…' y 't/…' Wikipedia (lo genera tools/caratulas.mjs)
+  const BASES = { s: 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/', w: 'https://upload.wikimedia.org/wikipedia/', t: 'https://thumb.wikimedia.org/wikipedia/' };
+  const coverOf = j => (j[3] ? BASES[j[3][0]] + j[3].slice(2) : null);
   async function games(q) {
     const d = await load(), w = words(q), full = w.join(' ');
     if (!w.length) return [];
@@ -78,7 +81,7 @@ window.api = (() => {
       hits.push([pts - pos / d.juegos.length, j]);
     });
     return hits.sort((a, b) => b[0] - a[0]).slice(0, 25).map(([, j]) => ({ type: 'game', source: 'wikidata', source_id: 'Q' + j[0], title: j[1], year: j[2] || null,
-      cover_url: j[3] ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${j[3]}/library_600x900.jpg` : null,
+      cover_url: coverOf(j),
       info: { genres: j[4].map(i => d.generos[i]), platforms: j[5].map(i => d.plataformas[i]) } }));
   }
 
@@ -108,6 +111,16 @@ window.api = (() => {
       const l = read(), i = l.findIndex(x => x.id === id);
       if (i < 0) throw new Error('Ese título ya no existe');
       l[i] = clean({ ...l[i], ...d, id, created: l[i].created, updated: null }); write(l); return l[i];
+    },
+    // Pone carátula a los juegos guardados cuando aún no la había. Devuelve si ha cambiado algo
+    async refill() {
+      const lacks = x => x.source === 'wikidata' && (!x.cover_url || /\/apps\/[swt]\//.test(x.cover_url));
+      if (!read().some(lacks)) return false;
+      const d = await load(), covers = new Map(d.juegos.map(j => ['Q' + j[0], coverOf(j)])), l = read();
+      let n = 0;
+      for (const x of l) if (lacks(x) && covers.get(x.source_id)) { x.cover_url = covers.get(x.source_id); n++; }
+      if (n) write(l);
+      return n > 0;
     },
     async del(id) { write(read().filter(x => x.id !== id)); },
     find: (type, q) => (type === 'anime' ? anime(q) : games(q)),

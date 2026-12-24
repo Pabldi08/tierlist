@@ -29,6 +29,8 @@ function paint(root) {
   root.querySelectorAll('.art').forEach(a => { a.style.setProperty('--b', a.dataset.b); a.style.setProperty('--f', a.dataset.f); const t = a.querySelector('b'), w = Math.max(...t.textContent.split(/[\s-]+/).map(x => x.length)); t.style.color = t.dataset.t; t.style.fontSize = Math.min(15, Math.max(9, 112 / w)) + 'cqw'; });
 }
 document.addEventListener('error', e => { if (e.target.matches?.('.art img')) e.target.remove(); }, true);
+// Los logotipos apaisados se ven enteros en vez de recortados
+document.addEventListener('load', e => { const i = e.target; if (i.matches?.('.art img') && i.naturalWidth > i.naturalHeight * 1.05) i.classList.add('wide'); }, true);
 const cover = it => `<button class="item" data-id="${it.id}" aria-label="${esc(it.title)}, ${it.score == null ? 'sin nota' : nf(it.score)}">${art(it)}${it.score == null ? '' : `<span class="score">${nf(it.score)}</span>`}</button>`;
 const detail = it => [it.year, it.type === 'game' ? it.platform : it.info?.studio].filter(Boolean).map(esc).join(', ');
 
@@ -234,5 +236,5 @@ async function load() { try { items = await api.all(); render(); } catch (e) { i
 // Cambios hechos en otra pestaña
 addEventListener('storage', e => { if (e.key === api.KEY && !document.querySelector('dialog[open]') && !drag) load(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.querySelector('dialog[open]') && !drag && document.activeElement?.id !== 'lq') load(); });
-load();
+load().then(() => api.refill()).then(changed => changed && !document.querySelector('dialog[open]') && !drag && load()).catch(() => {});
 }

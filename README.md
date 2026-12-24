@@ -5,6 +5,8 @@ Tier list de juegos y anime. Web estática para GitHub Pages: sin servidor, sin 
 - La lista de cada persona se guarda en su navegador (`localStorage`). Se puede descargar y cargar como archivo.
 - Juegos: catálogo propio (`juegos.json`) con datos de [Wikidata](https://www.wikidata.org) (CC0). Para actualizarlo: `node tools/catalogo.mjs`.
 - Anime: [AniList](https://anilist.co).
-- Carátulas: Steam y AniList. Sus derechos son de sus propietarios.
+- Carátulas: Steam, Wikipedia y AniList, enlazadas desde su origen. Para completarlas: `node tools/caratulas.mjs`. Sus derechos son de sus propietarios.
+
+Al publicar cambios, sube el número `?v=` en `index.html` y en `datos.js` para que los móviles no usen archivos antiguos.
 
 Para probarla en local: `npx serve` en esta carpeta.
