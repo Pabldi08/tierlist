@@ -2,7 +2,7 @@
 // Sincroniza la lista entre dispositivos con un código, sin cuentas. El código nunca sale del navegador:
 // de él se obtienen el identificador de la copia y la clave con la que se cifra.
 window.nube = (() => {
-  const API = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://localhost:8787/v1/' : 'https://tierlist-sync.SUBDOMINIO.workers.dev/v1/';
+  const API = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://localhost:8787/v1/' : 'https://tierlist-sync.pabldi08.workers.dev/v1/';
   const KEY = 'creditos:sync:v1', ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
   const listeners = [];
   let status = { state: 'idle' };

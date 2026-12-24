@@ -11,7 +11,7 @@ ORIGINS = "https://pabldi08.github.io"
 [[d1_databases]]
 binding = "DB"
 database_name = "tierlist-sync"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "69dddd1e-03e2-4aa8-9b1d-a00cf5bde1ec"
 
 [[ratelimits]]
 name = "LIMIT"
