@@ -17,3 +17,13 @@ database_id = "69dddd1e-03e2-4aa8-9b1d-a00cf5bde1ec"
 name = "LIMIT"
 namespace_id = "8090"
 simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "LOGIN_IP"
+namespace_id = "8091"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "LOGIN_USER"
+namespace_id = "8092"
+simple = { limit = 30, period = 60 }

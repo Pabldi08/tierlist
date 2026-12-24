@@ -38,11 +38,15 @@ const detail = it => [it.year, it.type === 'game' ? it.platform : it.info?.studi
 // Safari borra lo guardado por las webs que no se usan en 7 días, salvo si están en la pantalla de inicio
 const APPLE = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IOS = APPLE && !navigator.standalone ? '<p class="ios"><strong>En iPhone y iPad:</strong> antes de empezar, pulsa Compartir y «Añadir a pantalla de inicio», y usa la app desde ese icono. Si no, Safari puede borrar tu lista tras unos días sin usarla.</p>' : '';
-function render() {
+function render() { heads(); draw($('#main')); }
+function heads() {
+  document.documentElement.style.setProperty('--p', type === 'anime' ? 1 : 0);
   document.querySelectorAll('[data-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.type === type));
   document.querySelectorAll('[data-view]').forEach(b => b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  const mine = items.filter(i => i.type === type), main = $('#main');
-  if (!mine.length) main.innerHTML = `<section class="empty"><h2>${type === 'game' ? '¿Cuál fue el último juego que te pasaste?' : '¿Cuál fue el último anime que terminaste?'}</h2><p>Búscalo, ponle nota y aparecerá en su tier.</p><button class="big" data-add>Añadir ${type === 'game' ? 'juego' : 'anime'}</button><p>${nube.info() ? '' : '<button class="text" data-opensync="join">Ya la tengo en otro dispositivo</button>'}<button class="text" data-load>Cargar una lista</button></p>${IOS}</section>`;
+}
+function draw(main) {
+  const mine = items.filter(i => i.type === type);
+  if (!mine.length) main.innerHTML = `<section class="empty"><h2>${type === 'game' ? '¿Cuál fue el último juego que te pasaste?' : '¿Cuál fue el último anime que terminaste?'}</h2><p>Búscalo, ponle nota y aparecerá en su tier.</p><button class="big" data-add>Añadir ${type === 'game' ? 'juego' : 'anime'}</button><p>${nube.info() ? '' : '<button class="text" data-opensync="signin">Iniciar sesión</button>'}<button class="text" data-load>Cargar una lista</button></p>${IOS}</section>`;
   else if (view === 'tier') renderTier(mine, main); else renderList(mine, main);
   paint(main);
 }
@@ -58,14 +62,14 @@ function renderList(mine, main) {
   const st = STATUS[type], n = k => mine.filter(i => i.status === k).length;
   main.innerHTML = `<div class="tools"><div class="chips" role="group" aria-label="Estado"><button data-filter="all">Todos ${mine.length}</button>${Object.entries(st).map(([k, v]) => `<button data-filter="${k}">${v} ${n(k)}</button>`).join('')}</div>
     <div class="two"><input id="lq" type="search" placeholder="Filtrar por título" aria-label="Filtrar por título" value="${esc(query)}"><select id="sort" aria-label="Ordenar"><option value="score">Por nota</option><option value="new">Recientes</option><option value="az">A-Z</option></select></div></div><ul class="rows"></ul>`
-    + `<section class="end"><h2>En todos tus dispositivos</h2><p data-sync></p><button class="text" data-opensync></button><button class="text" data-opensync="scan">Escanear QR</button><h2>Tu copia</h2><p>Tu lista se guarda sola en este navegador. Descárgala si quieres tener una copia en un archivo.</p><button class="text" data-save>Descargar mi lista</button><button class="text" data-load>Cargar una lista</button>${IOS}</section>`;
-  $('#sort').value = sort; rows(); syncText();
+    + `<section class="end"><h2>Tu cuenta</h2><p data-sync></p><button class="text" data-opensync></button><h2>Tu copia</h2><p>Tu lista se guarda sola en este navegador. Descárgala si quieres tener una copia en un archivo.</p><button class="text" data-save>Descargar mi lista</button><button class="text" data-load>Cargar una lista</button>${IOS}</section>`;
+  main.querySelector('#sort').value = sort; rows(main); syncText();
 }
-function rows() {
-  document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', b.dataset.filter === filter));
+function rows(main = $('#main')) {
+  main.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', b.dataset.filter === filter));
   const l = items.filter(i => i.type === type && (filter === 'all' || i.status === filter) && plain(i.title).includes(plain(query)))
     .sort(sort === 'az' ? (a, b) => a.title.localeCompare(b.title, 'es') : sort === 'new' ? (a, b) => b.created.localeCompare(a.created) : byScore);
-  const ul = $('.rows');
+  const ul = main.querySelector('.rows');
   ul.innerHTML = l.map(i => `<li><button class="row" data-open="${i.id}">${art(i)}<span><strong>${esc(i.title)}</strong><span class="d">${detail(i)}</span><span class="d">${STATUS[type][i.status]}</span></span><span class="pill ${tierOf(i.score)}">${nf(i.score)}</span></button></li>`).join('') || '<li class="msg">No hay nada con ese filtro.</li>';
   paint(ul);
 }
@@ -213,33 +217,49 @@ main.addEventListener('dragstart', e => e.preventDefault());
 /* ---- sincronización ---- */
 const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'ahora mismo' : m < 60 ? `hace ${m} min` : `el ${new Date(t).toLocaleString('es', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`; };
 function syncText() {
-  const i = nube.info(), s = nube.status();
-  const msg = !i ? 'Usa la misma lista en el móvil y en el ordenador. Sin cuentas: solo escanear un QR.' : s.state === 'error' ? s.msg : s.state === 'busy' && !i.at ? 'Sincronizando…' : i.at ? `Sincronizada ${ago(i.at)}.` : 'Pendiente de sincronizar.';
+  const i = nube.info(), s = nube.status(), me = $('#me');
+  const msg = !i ? 'Crea una cuenta para tener la misma lista en el móvil y en el ordenador.' : s.state === 'error' ? s.msg : s.state === 'busy' && !i.at ? 'Sincronizando…' : i.at ? `Sincronizada ${ago(i.at)}.` : 'Pendiente de sincronizar.';
   document.querySelectorAll('[data-sync]').forEach(p => p.textContent = msg);
-  document.querySelectorAll('.end [data-opensync=""]').forEach(b => b.textContent = i ? 'Conectar otro dispositivo' : 'Sincronizar mis dispositivos');
+  document.querySelectorAll('.end [data-opensync=""]').forEach(b => b.textContent = i ? 'Abrir mi cuenta' : 'Crear cuenta o entrar');
+  me.classList.toggle('in', !!i); me.classList.toggle('warn', !!i && s.state === 'error');
+  me.querySelector('b').textContent = i ? (i.user || '?')[0].toUpperCase() : '';
+  me.setAttribute('aria-label', i ? `Tu cuenta${i.user ? ': ' + i.user : ''}` : 'Crear cuenta o entrar');
 }
 const lib = src => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)?.dataset.ready) return ok(); const x = document.createElement('script'); x.src = src; x.onload = () => { x.dataset.ready = 1; ok(); }; x.onerror = () => { x.remove(); no(new Error('No se ha podido cargar. Revisa tu conexión.')); }; document.head.append(x); });
 let stopSync = () => {}; // para la cámara o la cuenta atrás de lo que esté abierto
+const fields = fresh => `<label for="user">Usuario</label><input id="user" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="20">${passField(fresh, 'Contraseña')}`;
+const passField = (fresh, name) => `<label for="pass">${name}</label><div class="two"><input id="pass" name="password" type="password" autocomplete="${fresh ? 'new' : 'current'}-password"><button class="text" data-peek>Ver</button></div>`;
+const tabs = on => `<div class="switch tabs"><button data-opensync="signup" aria-pressed="${on === 'signup'}">Crear cuenta</button><button data-opensync="signin" aria-pressed="${on === 'signin'}">Entrar</button></div>`;
+const bad = '<p class="bad" role="alert"></p>';
+const VIEWS = {
+  home: i => `<h2>${esc(i.user)}</h2><p data-sync></p><button class="big wide" data-opensync="qr">Conectar otro dispositivo con QR</button><p>En el otro dispositivo también puedes entrar con tu usuario y contraseña.</p>
+    <ul class="menu"><li><button data-opensync="password">Cambiar contraseña</button></li><li><button data-opensync="code">Código de recuperación</button></li><li><button data-signout>Cerrar sesión</button></li><li><button data-remove>Eliminar cuenta</button></li></ul>${bad}`,
+  // Ya sincronizaba con un código, de antes de que hubiera cuentas
+  upgrade: () => `<h2>Ponle usuario</h2><p>Tu lista ya se sincroniza. Con un usuario y una contraseña podrás entrar desde cualquier sitio.</p>${fields(true)}${bad}<button class="big wide" data-go="signup">Crear cuenta</button>
+    <ul class="menu"><li><button data-opensync="qr">Conectar otro dispositivo con QR</button></li><li><button data-leave>Dejar de sincronizar aquí</button></li></ul>`,
+  signup: () => `${tabs('signup')}<p>Tendrás la misma lista en todos tus dispositivos. No pedimos correo.</p>${fields(true)}<p class="hint">Mínimo 8 caracteres. Apúntala: sin correo no podemos enviarte otra.</p>${bad}<button class="big wide" data-go="signup">Crear cuenta</button>`,
+  signin: () => { const n = items.length; return `${tabs('signin')}${n ? `<p>${n === 1 ? 'El título que hay' : `Los ${n} títulos que hay`} en este dispositivo se añadirá${n === 1 ? '' : 'n'} a tu cuenta.</p>` : ''}${fields(false)}${bad}<button class="big wide" data-go="signin">Entrar</button>
+    <ul class="menu"><li><button data-opensync="scan">Entrar escaneando un QR</button></li><li><button data-opensync="join">He olvidado la contraseña</button></li></ul>`; },
+  password: () => `<h2>Cambiar contraseña</h2>${passField(true, 'Contraseña nueva')}<p class="hint">Mínimo 8 caracteres. Tus otros dispositivos seguirán conectados.</p>${bad}<button class="big wide" data-go="password">Guardar contraseña</button><p><button class="text" data-opensync>Volver</button></p>`,
+  code: i => `<h2>Código de recuperación</h2><p class="code">${nube.show(i.code)}</p><button class="big" data-copy>Copiar código</button><p>Sirve para entrar si olvidas la contraseña. <strong>No lo compartas:</strong> quien lo tenga puede ver y cambiar tu lista.</p><p><button class="text" data-opensync>Volver</button></p>`,
+  join: () => `<h2>Recuperar mi cuenta</h2><p>Si tienes la sesión abierta en otro dispositivo, pulsa allí el botón de tu cuenta y «Conectar otro dispositivo con QR».</p><button class="big wide" data-opensync="scan">Escanear QR</button>
+    <label for="code" class="or">O escribe tu código de recuperación</label><input id="code" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX">${bad}<button class="big" data-go="join">Entrar con el código</button><p>Después podrás poner una contraseña nueva.</p>`,
+  scan: () => `<h2>Escanear QR</h2><p>En el otro dispositivo, pulsa el botón de tu cuenta, arriba, y «Conectar otro dispositivo con QR».</p><div class="cam"><video playsinline muted></video><i></i><i></i><i></i><i></i></div>${bad}<p><button class="text" data-opensync="signin">Volver</button></p>`,
+  link: () => `<h2>¿Entrar en este dispositivo?</h2><p>Tendrá la misma lista que el dispositivo del QR. Si aquí ya hay títulos, se juntarán con los de allí. Hazlo solo si el QR es tuyo.</p>${APPLE && !navigator.standalone ? '<p><strong>¿Usas la app desde la pantalla de inicio?</strong> No pulses Entrar aquí: abre la app desde su icono, pulsa el botón de tu cuenta y «Entrar escaneando un QR».</p>' : ''}${bad}<button class="big wide" data-go="link">Entrar</button>`,
+  qr: () => `<h2>Conecta otro dispositivo</h2><div class="card wait" data-tier="S"><div class="grip"></div><div class="label"><div class="qr" role="img" aria-label="Código QR para conectar otro dispositivo"></div><div class="over"><b>Creando…</b></div></div><div class="meter" aria-hidden="true">${TIERS.map(t => `<span class="${t[0]}"><i></i><b>${t[0]}</b></span>`).join('')}</div><div class="pins"></div></div>
+    <p class="left" role="status"></p><p>Escanéalo con la cámara. Si en el iPhone usas la app desde su icono, ábrela, pulsa el botón de tu cuenta y «Entrar escaneando un QR».</p><p><button class="text" data-opensync>Volver</button></p>`,
+};
 function openSync(mode) {
   stopSync(); stopSync = () => {};
   const i = nube.info(), box = $('#syncbox');
-  if (mode === 'scan') box.innerHTML = `<h2>Escanear QR</h2><p>En el otro dispositivo, abre Colección y pulsa «Conectar otro dispositivo».</p><div class="cam"><video playsinline muted></video><i></i><i></i><i></i><i></i></div><p class="bad" role="alert"></p><p><button class="text" data-opensync="join">Escribir el código</button></p>`;
-  else if (mode === 'link') box.innerHTML = `<h2>¿Conectar este dispositivo?</h2><p>Tendrá la misma lista que el dispositivo del QR. Si aquí ya hay títulos, se juntarán con los de allí. Hazlo solo si el QR es tuyo.</p>${APPLE && !navigator.standalone ? '<p><strong>¿Usas la app desde la pantalla de inicio?</strong> No pulses Conectar aquí: abre la app desde su icono y pulsa «Escanear QR».</p>' : ''}<p class="bad" role="alert"></p><button class="big" data-link>Conectar</button>`;
-  else if (mode === 'join') box.innerHTML = `<h2>Conectar con mi lista</h2><p>En el otro dispositivo, abre Colección y pulsa «Conectar otro dispositivo». Si aquí ya tienes títulos, se juntan con los de allí.</p>
-      <button class="big" data-opensync="scan">Escanear QR</button><label for="code" class="or">O escribe el código</label>
-      <div class="two"><input id="code" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"><button class="big" data-join>Conectar</button></div><p class="bad" role="alert"></p>`;
-  else if (!i) box.innerHTML = `<h2>Tu lista en todas partes</h2><p>Escanea un QR con el móvil y tendrás la misma lista en los dos sitios. Se guarda cifrada en la nube: solo tus dispositivos pueden leerla.</p>
-      <button class="big" data-create>Crear mi QR</button><p><button class="text" data-opensync="join">Ya la tengo en otro dispositivo</button></p>`;
-  else {
-    box.innerHTML = `<h2>Conecta otro dispositivo</h2><div class="card wait" data-tier="S"><div class="grip"></div><div class="label"><div class="qr" role="img" aria-label="Código QR para conectar otro dispositivo"></div><div class="over"><b>Creando…</b></div></div><div class="meter" aria-hidden="true">${TIERS.map(t => `<span class="${t[0]}"><i></i><b>${t[0]}</b></span>`).join('')}</div><div class="pins"></div></div>
-      <p class="left" role="status"></p><p>Escanéalo con la cámara. Si en el iPhone usas la app desde su icono, ábrela y pulsa «Escanear QR».</p>
-      <details><summary>Código y opciones</summary><p class="code">${nube.show(i.code)}</p><button class="text" data-copy>Copiar código</button>
-      <p><strong>Guárdalo bien:</strong> quien lo tenga puede ver y cambiar tu lista, y es la única forma de recuperarla si pierdes tus dispositivos. No caduca, al contrario que el QR.</p>
-      <p data-sync></p><p><button class="text" data-leave>Dejar de sincronizar aquí</button><button class="text" data-erase>Borrar de la nube</button></p></details>`;
-    showCard();
-  }
-  syncText(); if (!$('#sync').open) $('#sync').showModal(); lock();
-  if (mode === 'scan') scan(); else if (mode !== 'join') $('#sync .big')?.focus();
+  if (!mode || (!i && ['qr', 'password', 'code'].includes(mode)) || (i && ['signup', 'signin'].includes(mode))) mode = i ? (i.user ? 'home' : 'upgrade') : 'signup';
+  box.innerHTML = VIEWS[mode](i); box.dataset.mode = mode;
+  // Solo el botón principal responde a la tecla Intro
+  box.querySelectorAll('button:not([data-go])').forEach(b => b.type = 'button');
+  syncText(); if (!$('#sync').open) $('#sync').showModal(); $('#sync').scrollTop = 0; lock();
+  if (mode === 'scan') scan(); else if (mode === 'qr') showCard();
+  else (matchMedia('(hover: hover)').matches && box.querySelector('input') || box.querySelector('.big'))?.focus();
+  if (mode === 'upgrade') nube.account.who().then(() => nube.info()?.user && $('#sync').open && box.dataset.mode === 'upgrade' && openSync()).catch(() => {});
 }
 
 /* El QR va en una tarjeta de memoria que baja de tier cada minuto hasta caducar */
@@ -260,7 +280,7 @@ async function showCard() {
   let live = true, p = null, used = false, tick, poll;
   stopSync = () => { live = false; clearInterval(tick); clearInterval(poll); if (p && !used && Date.now() < p.ends) nube.pair.cancel(p.token).catch(() => {}); };
   const card = $('.card'), over = $('.card .over'), left = $('#sync .left');
-  const end = (cls, msg, note, again) => { clearInterval(tick); clearInterval(poll); card.classList.add(cls); over.innerHTML = `<b>${msg}</b>${again ? '<button type="button" class="big" data-again>Nuevo QR</button>' : ''}`; left.textContent = note; };
+  const end = (cls, msg, note, again) => { clearInterval(tick); clearInterval(poll); card.classList.add(cls); over.innerHTML = `<b>${msg}</b>${again ? '<button type="button" class="big" data-opensync="qr">Nuevo QR</button>' : ''}`; left.textContent = note; };
   try {
     const [x] = await Promise.all([nube.pair.create(), lib('lib/qrcode.js')]);
     p = x; if (!live) return nube.pair.cancel(p.token).catch(() => {});
@@ -283,7 +303,7 @@ async function showCard() {
 async function connect(token) {
   const code = await nube.pair.redeem(token);
   if (nube.info()?.code !== code) await nube.join(code);
-  stopSync(); stopSync = () => {}; $('#sync').close(); await load(); toast(nube.status().state === 'error' ? nube.status().msg : 'Conectado: tu lista ya está aquí');
+  await entered('Conectado: tu lista ya está aquí');
 }
 async function scan() {
   const video = $('.cam video'), bad = $('#syncbox .bad'); let live = true, stream;
@@ -321,38 +341,97 @@ function fromLink() {
 }
 addEventListener('hashchange', fromLink);
 
+const entered = async msg => { stopSync(); stopSync = () => {}; $('#sync').close(); await load(); toast(nube.status().state === 'error' ? nube.status().msg : msg); };
+const GO = {
+  signup: async () => { const old = nube.info(); await nube.account.signup($('#user').value, $('#pass').value); openSync(); toast(old ? 'Cuenta creada. Tu lista sigue igual.' : 'Cuenta creada'); },
+  signin: async () => { await nube.account.signin($('#user').value, $('#pass').value); await entered('Hola, ' + nube.info()?.user); },
+  password: async () => { await nube.account.password($('#pass').value); openSync(); toast('Contraseña cambiada'); },
+  join: async () => { await nube.join($('#code').value); await load(); openSync(nube.info()?.user ? 'password' : ''); toast('Ya estás dentro. Pon una contraseña nueva.'); },
+  link: () => connect(linkToken),
+};
 async function syncClick(d, b) {
   if ('opensync' in d) return openSync(d.opensync);
-  if ('again' in d) return openSync();
+  if ('peek' in d) { const p = $('#pass'), on = p.type === 'password'; p.type = on ? 'text' : 'password'; b.textContent = on ? 'Ocultar' : 'Ver'; }
   if ('copy' in d) { try { await navigator.clipboard.writeText(nube.show(nube.info().code)); toast('Código copiado'); } catch { toast('No se ha podido copiar. Apúntalo a mano.'); } }
-  if ('create' in d) { b.disabled = true; await nube.create(); openSync(); }
-  if ('link' in d) { b.disabled = true; try { await connect(linkToken); } catch (x) { $('#syncbox .bad').textContent = x.message; } }
-  if ('join' in d) {
-    b.disabled = true;
-    try { await nube.join($('#code').value); $('#sync').close(); await load(); toast(nube.status().state === 'error' ? nube.status().msg : 'Conectado: tu lista ya está aquí'); }
-    catch (x) { $('#syncbox .bad').textContent = x.message; b.disabled = false; }
+  if (d.go) {
+    const say = t => { const p = $('#syncbox .bad'); if (p) p.textContent = t; }, was = b.textContent;
+    b.disabled = true; b.textContent = 'Un momento…'; say('');
+    try { await GO[d.go](); } catch (x) { say(x.message); } finally { if (b.isConnected) { b.disabled = false; b.textContent = was; } }
   }
   if ('leave' in d) { nube.leave(); $('#sync').close(); render(); toast('Este dispositivo ya no se sincroniza. Tu lista sigue aquí.'); }
-  if ('erase' in d) {
-    if (!('sure' in d)) { d.sure = ''; b.textContent = 'Pulsa otra vez para borrar'; return; }
-    try { await nube.erase(); $('#sync').close(); render(); toast('Borrada de la nube. Sigue guardada en este dispositivo.'); } catch (x) { toast(x.message); }
+  if ('signout' in d || 'remove' in d) {
+    if (!('sure' in d)) { d.sure = ''; b.textContent = 'remove' in d ? 'Se borrará de la nube. Pulsa otra vez' : 'Tu lista se quitará de aquí. Pulsa otra vez'; return; }
+    b.disabled = true;
+    try { if ('remove' in d) await nube.account.remove(); else await nube.account.signout(); await entered('remove' in d ? 'Cuenta eliminada. Tu lista sigue en este dispositivo.' : 'Sesión cerrada'); }
+    catch (x) { b.disabled = false; $('#syncbox .bad').textContent = x.message; }
   }
 }
 // El aviso de cierre puede llegar cuando ya se ha vuelto a abrir
 $('#sync').addEventListener('close', () => { if ($('#sync').open) return; stopSync(); stopSync = () => {}; $('#syncbox').textContent = ''; });
-$('#sync form').addEventListener('submit', e => { if (e.submitter?.value === 'x') { stopSync(); stopSync = () => {}; } else { e.preventDefault(); $('#syncbox [data-join]')?.click(); } });
+$('#sync form').addEventListener('submit', e => { if (e.submitter?.value === 'x') { stopSync(); stopSync = () => {}; } else e.preventDefault(); });
 nube.on(s => { syncText(); if (s.state === 'gone') { render(); toast('Se ha borrado la copia de la nube. Tu lista sigue en este dispositivo.'); } });
 // Ha llegado algo de otro dispositivo. Si hay una ficha abierta, se pinta al cerrarla
 let late = false;
-const arrived = () => { if (document.querySelector('dialog[open]') || drag) late = true; else { late = false; load(); } };
+const arrived = () => { if (document.querySelector('dialog[open]') || drag || slide) late = true; else { late = false; load(); } };
 addEventListener('lista', arrived);
 addEventListener('pointerup', () => setTimeout(() => late && arrived(), 100));
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => late && arrived()));
 
+/* ---- pasar de juegos a anime: la pantalla sigue al dedo ---- */
+const root = document.documentElement, still = matchMedia('(prefers-reduced-motion: reduce)');
+let slide = null, finger = null;
+function openPane(dir) { // dibuja la otra lista al lado de la actual
+  const next = ['game', 'anime'][(type === 'anime' ? 1 : 0) + dir]; if (!next) return null;
+  const pane = document.createElement('div'), keep = [type, filter, query];
+  pane.className = 'pane'; pane.inert = true; pane.style.setProperty('--side', dir); pane.style.top = $('.top').offsetHeight + 'px';
+  [type, filter, query] = [next, 'all', '']; draw(pane); [type, filter, query] = keep;
+  document.body.append(pane); return { pane, next, dir };
+}
+function shift(x) { root.style.setProperty('--x', x + 'px'); root.style.setProperty('--p', Math.min(1, Math.max(0, (type === 'anime' ? 1 : 0) - x / innerWidth))); }
+function begin(s) { slide = s || {}; shift(0); document.body.classList.add('sliding'); }
+function settle(ok) {
+  const s = slide; document.body.classList.add('settling'); shift(ok ? -s.dir * innerWidth : 0);
+  setTimeout(() => {
+    if (ok) { type = s.next; filter = 'all'; query = ''; mem.set('type', type); main.replaceChildren(...s.pane.childNodes); scrollTo(0, 0); }
+    document.body.classList.remove('sliding', 'settling'); s.pane?.remove(); slide = null; heads(); if (late) arrived();
+  }, 260);
+}
+function glide(dir) {
+  if (slide) return;
+  if (still.matches) { type = dir > 0 ? 'anime' : 'game'; filter = 'all'; query = ''; mem.set('type', type); render(); return scrollTo(0, 0); }
+  begin(openPane(dir)); slide.pane.getBoundingClientRect(); settle(true);
+}
+main.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' || !e.isPrimary || slide || e.target.closest('input,select')) return;
+  if (APPLE && !navigator.standalone && (e.clientX < 24 || e.clientX > innerWidth - 24)) return; // ahí manda el gesto de volver de Safari
+  finger = { id: e.pointerId, x: e.clientX, y: e.clientY, last: e.clientX, t: e.timeStamp, v: 0 };
+});
+addEventListener('pointermove', e => {
+  const f = finger; if (!f || e.pointerId !== f.id) return;
+  if (drag?.on) return finger = null; // está arrastrando una carátula
+  const dx = e.clientX - f.x, dy = e.clientY - f.y;
+  if (!f.on) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return finger = null;
+    if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (drag) { clearTimeout(drag.hold); drag = null; }
+    f.on = true; f.from = Math.sign(dx) * 12; begin(openPane(dx < 0 ? 1 : -1));
+  }
+  const dt = e.timeStamp - f.t; if (dt > 0) { f.v = f.v * .6 + (e.clientX - f.last) / dt * .4; f.last = e.clientX; f.t = e.timeStamp; }
+  const x = dx - f.from; f.dx = slide.pane ? (slide.dir > 0 ? Math.min(0, x) : Math.max(0, x)) : x * .18; // sin nada al lado, hace de goma
+  shift(f.dx);
+});
+const lift2 = ok => e => {
+  const f = finger; if (!f || e.pointerId !== f.id) return; finger = null; if (!f.on) return;
+  skip = true; setTimeout(() => skip = false, 60);
+  const going = -Math.sign(f.v) === slide.dir;
+  settle(!!(ok && slide.pane && ((Math.abs(f.dx) > innerWidth * .33 && !(Math.abs(f.v) > .3 && !going)) || (going && Math.abs(f.v) > .35 && Math.abs(f.dx) > 20))));
+};
+addEventListener('pointerup', lift2(true)); addEventListener('pointercancel', lift2(false));
+
 /* ---- navegación ---- */
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || skip) return; const d = b.dataset;
-  if (d.type) { type = d.type; filter = 'all'; query = ''; mem.set('type', type); render(); scrollTo(0, 0); }
+  if (d.type && d.type !== type) glide(d.type === 'anime' ? 1 : -1);
   if (d.view) { view = d.view; mem.set('view', view); render(); scrollTo(0, 0); }
   if (b.id === 'add' || 'add' in d) openFinder();
   if (d.filter) { filter = d.filter; rows(); }

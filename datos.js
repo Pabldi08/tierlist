@@ -147,6 +147,7 @@ window.api = (() => {
     },
     async del(id) { writeGone({ ...readGone(), [id]: new Date().toISOString() }); write(read().filter(x => x.id !== id)); touched(); },
     state,
+    clear() { for (const k of [KEY, GONE]) localStorage.removeItem(k); },
     // Une lo que llega de la nube. Devuelve si aquí hay algo que la nube no tiene
     absorb(remote) {
       if (!Array.isArray(remote?.items)) throw new Error('No se ha podido leer la copia de la nube');

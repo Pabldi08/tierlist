@@ -1,13 +1,14 @@
 'use strict';
-// Sincroniza la lista entre dispositivos con un código, sin cuentas. El código nunca sale del navegador:
-// de él se obtienen el identificador de la copia y la clave con la que se cifra.
+// Sincroniza la lista entre dispositivos. Cada lista tiene un código secreto que nunca sale del navegador:
+// de él se obtienen el identificador de la copia y la clave con la que se cifra. La cuenta (usuario y contraseña)
+// solo sirve para recuperar ese código: el servidor lo guarda cifrado y nunca ve la contraseña.
 window.nube = (() => {
   const API = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://localhost:8787/v1/' : 'https://tierlist-sync.pabldi08.workers.dev/v1/';
   const KEY = 'creditos:sync:v1', ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
   const listeners = [];
   let status = { state: 'idle' };
 
-  /* ---- estado guardado: { code, rev, dirty, at } ---- */
+  /* ---- estado guardado: { code, rev, dirty, at, user } ---- */
   const get = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
   const set = s => (s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY));
   const patch = (code, d) => { const s = get(); if (s?.code !== code) return false; set({ ...s, ...d }); return true; };
@@ -45,9 +46,9 @@ window.nube = (() => {
     try { r = await fetch(API + path, { method, signal: AbortSignal.timeout(20000), ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) }); }
     catch { throw new Error('Sin conexión. Se sincronizará sola cuando vuelva.'); }
     if (r.status === 413) throw new Error('Tu lista es demasiado grande para sincronizarla');
-    if (r.status === 429) throw new Error('Demasiados cambios seguidos. Se reintentará en un minuto.');
-    if (![200, 204, 404, 409].includes(r.status)) throw new Error('La sincronización no responde. Se reintentará sola.');
-    return { status: r.status, body: r.status === 200 ? await r.json() : null };
+    if (r.status === 429) throw new Error(/^(login|account)/.test(path) ? 'Demasiados intentos. Espera un minuto.' : 'Demasiados cambios seguidos. Se reintentará en un minuto.');
+    if (![200, 204, 401, 404, 409].includes(r.status)) throw new Error('La sincronización no responde. Se reintentará sola.');
+    return { status: r.status, body: r.status === 200 || r.status === 409 ? await r.json() : null };
   }
 
   async function pass() {
@@ -98,6 +99,64 @@ window.nube = (() => {
     parse: text => norm(String(text).match(/#c=([0-9A-Za-z]{20})$/)?.[1] || ''),
   };
 
+  /* ---- cuenta ---- */
+  const USER = /^[a-z0-9_.-]{3,20}$/;
+  // La contraseña se convierte aquí en dos claves: una para entrar y otra para abrir el código de la lista
+  async function login(user, pass) {
+    const base = await crypto.subtle.importKey('raw', enc.encode(pass.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt: enc.encode('creditos-cuenta:' + user) }, base, 256);
+    const main = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveBits', 'deriveKey']);
+    const how = info => ({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: enc.encode(info) });
+    return {
+      auth: [...new Uint8Array(await crypto.subtle.deriveBits(how('entrar'), main, 256))].map(x => x.toString(16).padStart(2, '0')).join(''),
+      key: await crypto.subtle.deriveKey(how('caja'), main, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']),
+    };
+  }
+  function check(name, pass, fresh) {
+    const user = String(name).trim().toLowerCase();
+    if (!USER.test(user)) throw new Error('El usuario debe tener entre 3 y 20 letras sin tilde, números, puntos o guiones.');
+    if (fresh && pass.length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres.');
+    if (fresh && pass.toLowerCase().includes(user)) throw new Error('La contraseña no puede contener tu usuario.');
+    if (!pass) throw new Error('Escribe tu contraseña.');
+    return user;
+  }
+  const account = {
+    async signup(name, pass) {
+      const user = check(name, pass, true), s = get(), code = s?.code || newCode(), k = await login(user, pass);
+      const r = await call('POST', 'account', { user, auth: k.auth, list: (await keys(code)).id, box: await seal(k.key, code) });
+      if (r.status === 409) { if (r.body.error === 'list') { await account.who(); throw new Error('Esta lista ya tiene una cuenta. Cierra esta ventana y vuelve a abrirla.'); } throw new Error('Ese usuario ya está cogido. Prueba con otro.'); }
+      if (r.status !== 200) throw new Error('No se ha podido crear la cuenta. Prueba otra vez.');
+      if (get()?.code !== code) set({ code, rev: 0, dirty: crypto.randomUUID() });
+      patch(code, { user }); await run();
+    },
+    async signin(name, pass) {
+      const user = check(name, pass, false), k = await login(user, pass), r = await call('POST', 'login', { user, auth: k.auth });
+      if (r.status !== 200) throw new Error('Usuario o contraseña incorrectos.');
+      set({ code: await open(k.key, r.body.box), rev: 0, dirty: crypto.randomUUID(), user }); await run();
+    },
+    async password(pass) {
+      const s = get(); check(s.user, pass, true);
+      const k = await login(s.user, pass), r = await call('PUT', 'account', { user: s.user, auth: k.auth, list: (await keys(s.code)).id, box: await seal(k.key, s.code) });
+      if (r.status !== 200) throw new Error('No se ha podido cambiar la contraseña. Prueba otra vez.');
+    },
+    // Al entrar con un QR o con el código aún no se sabe de qué cuenta es la lista
+    async who() {
+      const s = get(); if (!s || s.user) return;
+      const r = await call('GET', 'account/' + (await keys(s.code)).id); if (r.status === 200) patch(s.code, { user: r.body.user });
+    },
+    // La lista sale del dispositivo solo si ya está entera en la nube
+    async signout() {
+      await run(); const s = get();
+      if (s && (s.dirty || status.state !== 'ok')) throw new Error('Hay cambios sin subir. Conéctate a internet y prueba otra vez.');
+      set(null); api.clear(); tell('idle');
+    },
+    async remove() {
+      const s = get(); if (!s) return;
+      const r = await call('DELETE', 'account', { list: (await keys(s.code)).id }); if (r.status !== 204) throw new Error('No se ha podido eliminar. Prueba otra vez.');
+      set(null); tell('idle');
+    },
+  };
+
   let running = null, again = false, timer;
   function run() {
     clearTimeout(timer);
@@ -115,17 +174,15 @@ window.nube = (() => {
   setInterval(() => { if (!document.hidden) run(); }, 60000);
 
   return {
-    KEY, run, changed, show, norm, pair,
+    KEY, run, changed, show, norm, pair, account,
     on: f => listeners.push(f),
     status: () => status,
     info: get,
-    async create() { set({ code: newCode(), rev: 0, dirty: crypto.randomUUID() }); await run(); },
     async join(text) {
       const code = norm(text); if (!code) throw new Error('El código tiene 20 letras y números. Revísalo.');
       if ((await call('GET', (await keys(code)).id + '?rev=0')).status === 404) throw new Error('Ese código no existe. Revísalo.');
-      set({ code, rev: 0, dirty: null }); await run();
+      set({ code, rev: 0, dirty: null }); await run(); await account.who().catch(() => {});
     },
     leave() { set(null); tell('idle'); },
-    async erase() { const s = get(); if (!s) return; await call('DELETE', (await keys(s.code)).id); set(null); tell('idle'); },
   };
 })();

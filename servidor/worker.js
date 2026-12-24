@@ -11,12 +11,14 @@ export default {
     if (!ok) return send(403, { error: 'Origen no permitido' });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...head, 'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } });
 
-    const url = new URL(req.url), [, qr, id] = url.pathname.match(/^\/v1\/(qr\/)?([0-9a-f]{64})$/) || [];
-    if (!id) return send(404, { error: 'No encontrado' });
+    const url = new URL(req.url), part = url.pathname.match(/^\/v1\/(account|login)(?:\/([0-9a-f]{64}))?$/);
+    const [, qr, id] = url.pathname.match(/^\/v1\/(qr\/)?([0-9a-f]{64})$/) || [];
+    if (!id && !part) return send(404, { error: 'No encontrado' });
     try {
       const { success } = await env.LIMIT.limit({ key: req.headers.get('CF-Connecting-IP') || 'local' });
       if (!success) return send(429, { error: 'Demasiadas peticiones' });
 
+      if (part) return await account(req, env, part[1], part[2], send);
       if (qr) return await pair(req, env, id, send);
 
       const find = () => env.DB.prepare('SELECT rev, data FROM lists WHERE id = ?').bind(id).first();
@@ -63,5 +65,43 @@ async function pair(req, env, id, send) {
     return row ? send(200, row) : send(404, { error: 'Caducado o ya usado' });
   }
   if (req.method === 'DELETE') { await db.prepare('DELETE FROM pairs WHERE id = ?').bind(id).run(); return send(204); }
+  return send(405, { error: 'Método no permitido' });
+}
+
+// Cuentas. Quien conoce el identificador de la lista ya puede leerla y cambiarla: por eso sirve para cambiar la contraseña
+async function account(req, env, kind, list, send) {
+  const db = env.DB, m = req.method;
+  if (kind === 'account' && m === 'GET') {
+    const row = list && await db.prepare('SELECT user FROM accounts WHERE list = ?').bind(list).first();
+    return row ? send(200, row) : send(404, { error: 'No existe' });
+  }
+  const b = await req.json().catch(() => null) || {};
+  const hex = x => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x), user = typeof b.user === 'string' && /^[a-z0-9_.-]{3,20}$/.test(b.user);
+  if (kind === 'account' && m === 'DELETE') {
+    if (!hex(b.list)) return send(400, { error: 'Datos no válidos' });
+    await db.batch([db.prepare('DELETE FROM accounts WHERE list = ?').bind(b.list), db.prepare('DELETE FROM lists WHERE id = ?').bind(b.list)]);
+    return send(204);
+  }
+  if (!user || !hex(b.auth)) return send(400, { error: 'Datos no válidos' });
+  // Freno para quien pruebe contraseñas
+  const ip = req.headers.get('CF-Connecting-IP') || 'local';
+  const [one, two] = await Promise.all([env.LOGIN_IP.limit({ key: ip }), env.LOGIN_USER.limit({ key: b.user })]);
+  if (!one.success || !two.success) return send(429, { error: 'Demasiados intentos' });
+  const auth = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(b.user + ':' + b.auth)))].map(x => x.toString(16).padStart(2, '0')).join('');
+
+  if (kind === 'login' && m === 'POST') {
+    const row = await db.prepare('SELECT box FROM accounts WHERE user = ? AND auth = ?').bind(b.user, auth).first();
+    return row ? send(200, row) : send(401, { error: 'Usuario o contraseña incorrectos' });
+  }
+  if (!hex(b.list) || typeof b.box !== 'string' || b.box.length > 400 || !/^[A-Za-z0-9+/]+=*$/.test(b.box)) return send(400, { error: 'Datos no válidos' });
+  if (kind === 'account' && m === 'POST') {
+    const r = await db.prepare('INSERT INTO accounts (user, auth, list, box, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(b.user, auth, b.list, b.box, new Date().toISOString()).run();
+    if (r.meta.changes) return send(200, { ok: true });
+    return send(409, { error: (await db.prepare('SELECT 1 AS n FROM accounts WHERE list = ?').bind(b.list).first()) ? 'list' : 'user' });
+  }
+  if (kind === 'account' && m === 'PUT') {
+    const r = await db.prepare('UPDATE accounts SET auth = ?, box = ? WHERE user = ? AND list = ?').bind(auth, b.box, b.user, b.list).run();
+    return r.meta.changes ? send(200, { ok: true }) : send(404, { error: 'No existe' });
+  }
   return send(405, { error: 'Método no permitido' });
 }
