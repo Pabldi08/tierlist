@@ -1,6 +1,7 @@
 // Guarda listas cifradas para sincronizar dispositivos (Cloudflare Worker + D1).
 // El navegador cifra antes de enviar: aquí solo llegan un identificador y un texto ilegible.
 const MAX = 1_500_000;
+const QR_MS = 5 * 60_000;
 
 export default {
   async fetch(req, env) {
@@ -8,13 +9,15 @@ export default {
     const head = { 'Cache-Control': 'no-store', Vary: 'Origin', ...(ok && { 'Access-Control-Allow-Origin': origin }) };
     const send = (status, body) => new Response(body ? JSON.stringify(body) : null, { status, headers: { ...head, ...(body && { 'Content-Type': 'application/json' }) } });
     if (!ok) return send(403, { error: 'Origen no permitido' });
-    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...head, 'Access-Control-Allow-Methods': 'GET, PUT, DELETE', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } });
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...head, 'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } });
 
-    const url = new URL(req.url), id = url.pathname.match(/^\/v1\/([0-9a-f]{64})$/)?.[1];
+    const url = new URL(req.url), [, qr, id] = url.pathname.match(/^\/v1\/(qr\/)?([0-9a-f]{64})$/) || [];
     if (!id) return send(404, { error: 'No encontrado' });
     try {
       const { success } = await env.LIMIT.limit({ key: req.headers.get('CF-Connecting-IP') || 'local' });
       if (!success) return send(429, { error: 'Demasiadas peticiones' });
+
+      if (qr) return await pair(req, env, id, send);
 
       const find = () => env.DB.prepare('SELECT rev, data FROM lists WHERE id = ?').bind(id).first();
       if (req.method === 'GET') {
@@ -41,3 +44,24 @@ export default {
     } catch (e) { console.error(e); return send(503, { error: 'Servicio no disponible' }); }
   },
 };
+
+// QR temporal. PUT lo crea, GET dice si sigue vivo, POST lo canjea (una sola vez) y DELETE lo anula
+async function pair(req, env, id, send) {
+  const now = Date.now(), db = env.DB;
+  if (req.method === 'PUT') {
+    const b = await req.json().catch(() => null);
+    if (typeof b?.data !== 'string' || b.data.length > 1000 || !/^[A-Za-z0-9+/]+=*$/.test(b.data)) return send(400, { error: 'Datos no válidos' });
+    const [, r] = await db.batch([
+      db.prepare('DELETE FROM pairs WHERE expires <= ?').bind(now),
+      db.prepare('INSERT INTO pairs (id, data, expires) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING').bind(id, b.data, now + QR_MS),
+    ]);
+    return r.meta.changes ? send(200, { ms: QR_MS }) : send(409, { error: 'Ya existe' });
+  }
+  if (req.method === 'GET') return (await db.prepare('SELECT 1 AS n FROM pairs WHERE id = ? AND expires > ?').bind(id, now).first()) ? send(204) : send(404, { error: 'No existe' });
+  if (req.method === 'POST') {
+    const row = await db.prepare('DELETE FROM pairs WHERE id = ? AND expires > ? RETURNING data').bind(id, now).first();
+    return row ? send(200, row) : send(404, { error: 'Caducado o ya usado' });
+  }
+  if (req.method === 'DELETE') { await db.prepare('DELETE FROM pairs WHERE id = ?').bind(id).run(); return send(204); }
+  return send(405, { error: 'Método no permitido' });
+}

@@ -18,14 +18,14 @@ window.nube = (() => {
   const norm = s => { const c = String(s).toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1'); return /^[0-9A-HJKMNP-TV-Z]{20}$/.test(c) ? c : null; };
   const show = c => c.match(/.{4}/g).join('-');
   const enc = new TextEncoder();
-  let last;
-  async function keys(code) {
-    if (last?.code === code) return last;
+  const made = new Map();
+  async function keys(code, kind = '') { // kind separa las claves de la lista de las del QR
+    if (made.has(kind + code)) return made.get(kind + code);
     const base = await crypto.subtle.importKey('raw', enc.encode(code), 'HKDF', false, ['deriveBits', 'deriveKey']);
     const how = info => ({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('creditos-sync'), info: enc.encode(info) });
-    const id = [...new Uint8Array(await crypto.subtle.deriveBits(how('id'), base, 256))].map(x => x.toString(16).padStart(2, '0')).join('');
-    const key = await crypto.subtle.deriveKey(how('datos'), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-    return last = { code, id, key };
+    const id = [...new Uint8Array(await crypto.subtle.deriveBits(how(kind + 'id'), base, 256))].map(x => x.toString(16).padStart(2, '0')).join('');
+    const key = await crypto.subtle.deriveKey(how(kind + 'datos'), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const k = { id, key }; made.set(kind + code, k); return k;
   }
   const pipe = (data, t) => new Response(new Blob([data]).stream().pipeThrough(t)).arrayBuffer();
   async function seal(key, text) {
@@ -77,6 +77,27 @@ window.nube = (() => {
     throw new Error('Hay muchos cambios a la vez. Se reintentará sola.');
   }
 
+  /* ---- QR temporal: lleva una clave de un solo uso, nunca el código de verdad ---- */
+  const pair = {
+    async create() {
+      await run();
+      const s = get(); if (!s?.rev) throw new Error(status.msg || 'Aún no se ha podido subir tu lista. Prueba otra vez.');
+      const token = newCode(), { id, key } = await keys(token, 'qr-');
+      const r = await call('PUT', 'qr/' + id, { data: await seal(key, s.code) });
+      if (r.status !== 200) throw new Error('No se ha podido crear el QR. Prueba otra vez.');
+      return { token, ends: Date.now() + r.body.ms - 5000, ms: r.body.ms - 5000, url: `${location.origin}${location.pathname}#c=${token}` };
+    },
+    alive: async token => (await call('GET', 'qr/' + (await keys(token, 'qr-')).id)).status === 204,
+    cancel: async token => { await call('DELETE', 'qr/' + (await keys(token, 'qr-')).id); },
+    async redeem(token) {
+      const { id, key } = await keys(token, 'qr-'), r = await call('POST', 'qr/' + id);
+      if (r.status !== 200) throw new Error('Este QR ha caducado o ya se ha usado. Crea otro en el otro dispositivo.');
+      return open(key, r.body.data);
+    },
+    // Lee la clave de un enlace o de un QR escaneado
+    parse: text => norm(String(text).match(/#c=([0-9A-Za-z]{20})$/)?.[1] || ''),
+  };
+
   let running = null, again = false, timer;
   function run() {
     clearTimeout(timer);
@@ -94,7 +115,7 @@ window.nube = (() => {
   setInterval(() => { if (!document.hidden) run(); }, 60000);
 
   return {
-    KEY, run, changed, show, norm,
+    KEY, run, changed, show, norm, pair,
     on: f => listeners.push(f),
     status: () => status,
     info: get,

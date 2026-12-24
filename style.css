@@ -114,7 +114,31 @@ summary{font-weight:700;min-height:44px;display:flex;align-items:center;cursor:p
 #sync{inset:auto 0 0;border-radius:16px 16px 0 0;max-height:94dvh;overflow-y:auto}
 #sync form{padding:24px 16px calc(12px + env(safe-area-inset-bottom))}#sync h2{font-size:22px}#sync p{max-width:60ch}#sync .text{margin-right:20px}
 .code{font:800 21px/1.5 ui-monospace,Consolas,monospace;background:var(--panel);border-radius:8px;padding:14px;text-align:center;user-select:all;-webkit-user-select:all}
-.bad{font-weight:700;min-height:1.4em}.end .text+h2{margin-top:22px}.empty .text{margin-right:20px}
+.bad{font-weight:700;min-height:1.4em}
+/* Tarjeta de memoria */
+.card{--c:var(--S);--on:#fff;width:min(290px,100%);margin:18px auto 12px;padding:0 16px;background:var(--c);color:var(--on);border-radius:14px 14px 8px 8px;clip-path:polygon(0 0,calc(100% - 26px) 0,100% 26px,100% 100%,0 100%);transition:background .8s,color .8s;animation:insert .5s cubic-bezier(.2,1.2,.4,1)}
+.card[data-tier=A]{--c:var(--A);--on:#25222d}.card[data-tier=B]{--c:var(--B)}.card[data-tier=C]{--c:var(--C)}.card[data-tier=D]{--c:var(--D)}.card.off{--c:var(--well);--on:var(--ink)}
+@keyframes insert{from{transform:translateY(-28px)}}
+.grip{height:38px;margin:0 34px 0 4px;background:repeating-linear-gradient(transparent 0 8px,#0003 8px 12px)}
+.label{position:relative;aspect-ratio:1;background:#efedf3;border-radius:10px;overflow:hidden;color:#25222d}
+.qr{height:100%;transition:opacity .4s}.qr svg{width:100%;height:100%;display:block;stroke-width:1;fill:initial;stroke:none}
+.over{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center}.over b{font:400 24px/1.1 Dela}.over:empty{display:none}
+.card.off .qr,.card.done .qr{opacity:0}
+.meter{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;padding:12px 0}
+.meter span{position:relative;height:24px;border-radius:4px;background:#0004;overflow:hidden;text-align:center}
+.meter i{position:absolute;inset:0;background:#efedf3;transform-origin:left;transition:transform .25s linear}.meter b{position:relative;font:400 14px/24px Dela;color:#fff;mix-blend-mode:difference}
+.card.done .meter,.card.off .meter{visibility:hidden}
+.card.done~p:not(.left){display:none}
+.pins{height:16px;margin:0 10px;border-radius:4px 4px 0 0;background:repeating-linear-gradient(90deg,#d9b45b 0 9px,#0005 9px 14px)}
+#sync .left{text-align:center;font-weight:700;margin:0 auto 14px;min-height:1.4em}
+/* Visor de la cámara: una esquina de cada color */
+.cam{position:relative;aspect-ratio:1;max-width:360px;margin:auto;border-radius:14px;overflow:hidden;background:#16141b}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
+.cam i{position:absolute;width:54px;height:54px;border:6px solid var(--S);transition:inset .25s}
+.cam i:nth-of-type(1){left:14%;top:14%;border-width:6px 0 0 6px;border-radius:14px 0 0}.cam i:nth-of-type(2){right:14%;top:14%;border-color:var(--A);border-width:6px 6px 0 0;border-radius:0 14px 0 0}
+.cam i:nth-of-type(3){left:14%;bottom:14%;border-color:var(--B);border-width:0 0 6px 6px;border-radius:0 0 0 14px}.cam i:nth-of-type(4){right:14%;bottom:14%;border-color:var(--C);border-width:0 6px 6px 0;border-radius:0 0 14px}
+.cam.got video{opacity:.35}
+.or{margin:22px 0 6px}.end .text+h2{margin-top:22px}.empty .text{margin-right:20px}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(var(--foot) + 10px);margin:auto;max-width:440px;background:#16141b;color:#fff;border-radius:8px;padding:6px 8px 6px 16px;display:none;align-items:center;justify-content:space-between;gap:12px;z-index:60;font-weight:600;min-height:52px}
 #toast.on{display:flex}#toast button{color:#f3b61f;font-weight:800;min-height:44px;padding:0 10px}
 [hidden]{display:none!important}
@@ -138,4 +162,4 @@ body{padding:0}
 #sync{inset:0;margin:auto;width:520px;height:fit-content;border-radius:12px}#sync form{padding:28px}
 #toast{bottom:28px}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
