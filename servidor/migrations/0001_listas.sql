@@ -1,0 +1,6 @@
+CREATE TABLE lists (
+  id TEXT PRIMARY KEY,
+  rev INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  updated TEXT NOT NULL
+);

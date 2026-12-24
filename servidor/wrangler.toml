@@ -1,0 +1,19 @@
+name = "tierlist-sync"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+send_metrics = false
+
+[vars]
+ORIGINS = "https://pabldi08.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tierlist-sync"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "8090"
+simple = { limit = 120, period = 60 }

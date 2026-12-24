@@ -1,7 +1,7 @@
 'use strict';
 // Guarda la lista en este navegador y busca juegos (catálogo propio) y anime (AniList). No hay servidor.
 window.api = (() => {
-  const KEY = 'creditos:lista:v1', BAD = KEY + ':ilegible';
+  const KEY = 'creditos:lista:v1', BAD = KEY + ':ilegible', GONE = KEY + ':borrados';
   const HOSTS = ['shared.fastly.steamstatic.com', 'cdn.cloudflare.steamstatic.com', 'upload.wikimedia.org', 'thumb.wikimedia.org', 's4.anilist.co'];
   const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -51,6 +51,29 @@ window.api = (() => {
     catch { throw new Error('No se ha podido guardar: el navegador no deja más espacio o está en modo privado'); }
     navigator.storage?.persist?.().catch(() => {}); // pide que no lo borre si falta espacio
   }
+
+  /* ---- unir con otro dispositivo: gana el cambio más reciente de cada título ---- */
+  const readGone = () => { try { const g = JSON.parse(localStorage.getItem(GONE)); return g && typeof g === 'object' ? g : {}; } catch { return {}; } };
+  const writeGone = g => localStorage.setItem(GONE, JSON.stringify(g));
+  const touched = () => window.nube?.changed();
+  // El orden no puede depender del dispositivo, o nunca se pondrían de acuerdo
+  const rank = x => [x.updated, x.cover_url ? '1' : '0', JSON.stringify(x)];
+  const newer = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? -1 : 1; return 0; };
+  function merge(lists, gones) {
+    const gone = {}, limit = new Date(Date.now() - 365 * 864e5).toISOString();
+    for (const g of gones) for (const [id, t] of Object.entries(g || {})) if (UUID.test(id) && date(t) > limit && !(gone[id] >= date(t))) gone[id] = date(t);
+    const ids = new Set(), titles = new Set(), items = [];
+    for (const x of lists.flat().sort(newer)) {
+      if (ids.has(x.id)) continue;
+      ids.add(x.id);
+      const t = x.source_id && `${x.type}|${x.source}|${x.source_id}`;
+      if (gone[x.id] >= x.updated || (t && titles.has(t))) continue;
+      if (t) titles.add(t);
+      items.push(x);
+    }
+    return { v: 1, items: items.sort((a, b) => (a.id < b.id ? -1 : 1)), gone: Object.fromEntries(Object.entries(gone).sort(([a], [b]) => (a < b ? -1 : 1))) };
+  }
+  const state = () => merge([read()], [readGone()]);
 
   /* ---- juegos ---- */
   const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10, xi: 11, xii: 12, xiii: 13, xiv: 14, xv: 15, xvi: 16 };
@@ -105,12 +128,12 @@ window.api = (() => {
     async add(d) {
       const l = read(), it = clean({ ...d, updated: null });
       if (l.some(x => same(x, it))) throw new Error('Ese título ya está en tu lista');
-      write([...l, it]); return it;
+      write([...l, it]); touched(); return it;
     },
     async set(id, d) {
       const l = read(), i = l.findIndex(x => x.id === id);
       if (i < 0) throw new Error('Ese título ya no existe');
-      l[i] = clean({ ...l[i], ...d, id, created: l[i].created, updated: null }); write(l); return l[i];
+      l[i] = clean({ ...l[i], ...d, id, created: l[i].created, updated: null }); write(l); touched(); return l[i];
     },
     // Pone carátula a los juegos guardados cuando aún no la había. Devuelve si ha cambiado algo
     async refill() {
@@ -122,7 +145,16 @@ window.api = (() => {
       if (n) write(l);
       return n > 0;
     },
-    async del(id) { write(read().filter(x => x.id !== id)); },
+    async del(id) { writeGone({ ...readGone(), [id]: new Date().toISOString() }); write(read().filter(x => x.id !== id)); touched(); },
+    state,
+    // Une lo que llega de la nube. Devuelve si aquí hay algo que la nube no tiene
+    absorb(remote) {
+      if (!Array.isArray(remote?.items)) throw new Error('No se ha podido leer la copia de la nube');
+      const theirs = remote.items.flatMap(x => { try { return [clean(x)]; } catch { return []; } });
+      const before = JSON.stringify(state()), all = merge([read(), theirs], [readGone(), remote.gone]), after = JSON.stringify(all);
+      if (after !== before) { write(all.items); writeGone(all.gone); dispatchEvent(new Event('lista')); }
+      return after !== JSON.stringify(remote);
+    },
     find: (type, q) => (type === 'anime' ? anime(q) : games(q)),
     // Une el archivo con lo que ya hay: no borra nada y, si coincide un título, gana el cambio más reciente
     async load(raw) {
@@ -135,7 +167,7 @@ window.api = (() => {
         if (i < 0) { l.push(it); n.added++; } else if (it.updated > l[i].updated) { l[i] = { ...it, id: l[i].id }; n.updated++; }
       }
       if (src.length && n.bad === src.length) throw new Error('Ese archivo no es una lista de Créditos');
-      write(l); return n;
+      write(l); touched(); return n;
     },
   };
 })();

@@ -42,7 +42,7 @@ function render() {
   document.querySelectorAll('[data-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.type === type));
   document.querySelectorAll('[data-view]').forEach(b => b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   const mine = items.filter(i => i.type === type), main = $('#main');
-  if (!mine.length) main.innerHTML = `<section class="empty"><h2>${type === 'game' ? '¿Cuál fue el último juego que te pasaste?' : '¿Cuál fue el último anime que terminaste?'}</h2><p>Búscalo, ponle nota y aparecerá en su tier.</p><button class="big" data-add>Añadir ${type === 'game' ? 'juego' : 'anime'}</button><p><button class="text" data-load>Ya tengo una lista guardada</button></p>${IOS}</section>`;
+  if (!mine.length) main.innerHTML = `<section class="empty"><h2>${type === 'game' ? '¿Cuál fue el último juego que te pasaste?' : '¿Cuál fue el último anime que terminaste?'}</h2><p>Búscalo, ponle nota y aparecerá en su tier.</p><button class="big" data-add>Añadir ${type === 'game' ? 'juego' : 'anime'}</button><p>${nube.info() ? '' : '<button class="text" data-opensync="join">Tengo un código</button>'}<button class="text" data-load>Cargar una lista</button></p>${IOS}</section>`;
   else if (view === 'tier') renderTier(mine, main); else renderList(mine, main);
   paint(main);
 }
@@ -58,8 +58,8 @@ function renderList(mine, main) {
   const st = STATUS[type], n = k => mine.filter(i => i.status === k).length;
   main.innerHTML = `<div class="tools"><div class="chips" role="group" aria-label="Estado"><button data-filter="all">Todos ${mine.length}</button>${Object.entries(st).map(([k, v]) => `<button data-filter="${k}">${v} ${n(k)}</button>`).join('')}</div>
     <div class="two"><input id="lq" type="search" placeholder="Filtrar por título" aria-label="Filtrar por título" value="${esc(query)}"><select id="sort" aria-label="Ordenar"><option value="score">Por nota</option><option value="new">Recientes</option><option value="az">A-Z</option></select></div></div><ul class="rows"></ul>`
-    + `<section class="end"><h2>Tu copia</h2><p>Tu lista se guarda sola en este navegador. Descárgala para tener una copia o llevarla a otro dispositivo.</p><button class="text" data-save>Descargar mi lista</button><button class="text" data-load>Cargar una lista</button>${IOS}</section>`;
-  $('#sort').value = sort; rows();
+    + `<section class="end"><h2>En todos tus dispositivos</h2><p data-sync></p><button class="text" data-opensync></button><h2>Tu copia</h2><p>Tu lista se guarda sola en este navegador. Descárgala si quieres tener una copia en un archivo.</p><button class="text" data-save>Descargar mi lista</button><button class="text" data-load>Cargar una lista</button>${IOS}</section>`;
+  $('#sort').value = sort; rows(); syncText();
 }
 function rows() {
   document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', b.dataset.filter === filter));
@@ -210,6 +210,50 @@ document.addEventListener('touchmove', e => { if (drag?.on) e.preventDefault(); 
 main.addEventListener('contextmenu', e => { if (e.target.closest('.item')) e.preventDefault(); });
 main.addEventListener('dragstart', e => e.preventDefault());
 
+/* ---- sincronización ---- */
+const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'ahora mismo' : m < 60 ? `hace ${m} min` : `el ${new Date(t).toLocaleString('es', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`; };
+function syncText() {
+  const i = nube.info(), s = nube.status();
+  const msg = !i ? 'Usa la misma lista en el móvil y en el ordenador. Sin cuentas: solo un código.' : s.state === 'error' ? s.msg : s.state === 'busy' && !i.at ? 'Sincronizando…' : i.at ? `Sincronizada ${ago(i.at)}.` : 'Pendiente de sincronizar.';
+  document.querySelectorAll('[data-sync]').forEach(p => p.textContent = msg);
+  document.querySelectorAll('.end [data-opensync]').forEach(b => b.textContent = i ? 'Ver mi código' : 'Sincronizar mis dispositivos');
+}
+function openSync(mode) {
+  const i = nube.info(), box = $('#syncbox');
+  box.innerHTML = i ? `<h2>Tu código</h2><p class="code">${nube.show(i.code)}</p><button class="big" data-copy>Copiar código</button>
+      <p>En el otro dispositivo, abre esta web y pulsa «Tengo un código». Si allí ya tienes títulos, está en Colección, en «Sincronizar mis dispositivos». Después, los cambios pasan solos de uno a otro.</p>
+      <p><strong>Guárdalo bien:</strong> quien lo tenga puede ver y cambiar tu lista, y es la única forma de recuperarla si pierdes tus dispositivos.</p>
+      <p data-sync></p><p><button class="text" data-leave>Dejar de sincronizar aquí</button><button class="text" data-erase>Borrar de la nube</button></p>`
+    : mode === 'join' ? `<h2>Escribe tu código</h2><p>Lo encuentras en el otro dispositivo, en Colección &gt; «Ver mi código». Si aquí ya tienes títulos, se juntan con los de allí.</p>
+      <input id="code" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" aria-label="Código"><p class="bad" role="alert"></p><button class="big" data-join>Conectar</button>`
+    : `<h2>Tu lista en todas partes</h2><p>Te damos un código y lo escribes en tus otros dispositivos. Tu lista se guarda cifrada en la nube: sin el código no se puede leer.</p>
+      <button class="big" data-create>Crear mi código</button><p><button class="text" data-opensync="join">Ya tengo un código</button></p>`;
+  syncText(); if (!$('#sync').open) $('#sync').showModal(); $('#code')?.focus(); lock();
+}
+async function syncClick(d, b) {
+  if ('opensync' in d) return openSync(d.opensync);
+  if ('copy' in d) { try { await navigator.clipboard.writeText(nube.show(nube.info().code)); toast('Código copiado'); } catch { toast('No se ha podido copiar. Apúntalo a mano.'); } }
+  if ('create' in d) { b.disabled = true; await nube.create(); openSync(); }
+  if ('join' in d) {
+    b.disabled = true;
+    try { await nube.join($('#code').value); $('#sync').close(); await load(); if (nube.status().state !== 'error') toast('Conectado: tu lista ya está aquí'); else toast(nube.status().msg); }
+    catch (x) { $('#syncbox .bad').textContent = x.message; b.disabled = false; }
+  }
+  if ('leave' in d) { nube.leave(); $('#sync').close(); render(); toast('Este dispositivo ya no se sincroniza. Tu lista sigue aquí.'); }
+  if ('erase' in d) {
+    if (!('sure' in d)) { d.sure = ''; b.textContent = 'Pulsa otra vez para borrar'; return; }
+    try { await nube.erase(); $('#sync').close(); render(); toast('Borrada de la nube. Sigue guardada en este dispositivo.'); } catch (x) { toast(x.message); }
+  }
+}
+$('#sync form').addEventListener('submit', e => { if (e.submitter?.value !== 'x') { e.preventDefault(); $('#syncbox [data-join]')?.click(); } });
+nube.on(s => { syncText(); if (s.state === 'gone') { render(); toast('Se ha borrado la copia de la nube. Tu lista sigue en este dispositivo.'); } });
+// Ha llegado algo de otro dispositivo. Si hay una ficha abierta, se pinta al cerrarla
+let late = false;
+const arrived = () => { if (document.querySelector('dialog[open]') || drag) late = true; else { late = false; load(); } };
+addEventListener('lista', arrived);
+addEventListener('pointerup', () => setTimeout(() => late && arrived(), 100));
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => late && arrived()));
+
 /* ---- navegación ---- */
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || skip) return; const d = b.dataset;
@@ -225,6 +269,7 @@ document.addEventListener('click', e => {
     a.download = `creditos-${new Date().toLocaleDateString('sv')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
   if ('load' in d) $('#file').click();
+  syncClick(d, b);
   if ('manual' in d) openEditor({ type, title: $('#q').value.trim(), status: 'done', score: null, info: { genres: [], platforms: [] } });
 });
 main.addEventListener('input', e => { if (e.target.id === 'lq') { query = e.target.value; rows(); } if (e.target.id === 'sort') { sort = e.target.value; rows(); } });
@@ -236,5 +281,5 @@ async function load() { try { items = await api.all(); render(); } catch (e) { i
 // Cambios hechos en otra pestaña
 addEventListener('storage', e => { if (e.key === api.KEY && !document.querySelector('dialog[open]') && !drag) load(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.querySelector('dialog[open]') && !drag && document.activeElement?.id !== 'lq') load(); });
-load().then(() => api.refill()).then(changed => changed && !document.querySelector('dialog[open]') && !drag && load()).catch(() => {});
+load().then(() => nube.run()).then(() => api.refill()).then(changed => changed && !document.querySelector('dialog[open]') && !drag && load()).catch(() => {});
 }
